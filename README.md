@@ -68,6 +68,7 @@ Godot MCP enables AI agents to launch the Godot editor, run projects, capture de
 - **Get Godot Version**: Retrieve the installed Godot version
 - **List Godot Projects**: Find Godot projects in a specified directory
 - **Project Analysis**: Get detailed information about project structure
+- **Optional CC0 models** — search Horrd and download verified GLBs for Godot to import.
 - **Scene Management**:
   - Create new scenes with specified root node types
   - Add nodes to existing scenes with customizable properties
@@ -77,6 +78,26 @@ Godot MCP enables AI agents to launch the Godot editor, run projects, capture de
 - **UID Management** (for Godot 4.4+):
   - Get UID for specific files
   - Update UID references by resaving resources
+
+## Optional Horrd model tools
+
+Set `GODOT_MCP_HORRD` to `"1"` in the MCP server environment and restart it to enable these tools.
+Both are disabled by default. Keep them outside `autoApprove` to review network requests
+and project changes individually.
+
+1. Call `search_horrd_models` with `{"query":"induction hob"}`. Only the search text is sent
+   to horrd.com. Use a generic object name without private project details.
+2. Pass a returned ID to `import_horrd_model`, for example
+   `{"projectPath":"/absolute/path/to/project","id":"universal-home-326-collection7-cc0"}`.
+   This requests the selected model and writes a new `res://horrd-<id>.glb`.
+3. Open or refocus the Godot editor to trigger its normal import, then drag the model into
+   a scene. The tool returns the resource path, CC0 license and source page. It does not
+   edit scenes or replace existing files.
+
+No API key is needed. Downloads share a [daily quota per public IP](https://horrd.com/v1/quota).
+The importer checks the size, SHA-256 and embedded resources of first-party GLBs up to
+128 MiB. The project filesystem must support hard links for atomic creation.
+Run the offline tests with `npm run build && node --test tests/horrd.test.mjs` on Node 20+.
 
 ## Requirements
 

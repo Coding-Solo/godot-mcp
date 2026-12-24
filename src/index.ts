@@ -7,6 +7,7 @@
  * capture debug output, and control project execution.
  */
 
+import { horrdTools, runHorrd } from './horrd.js';
 import { fileURLToPath } from 'url';
 import { join, dirname, basename, normalize } from 'path';
 import { existsSync, readdirSync, mkdirSync } from 'fs';
@@ -667,6 +668,7 @@ class GodotServer {
     // Define available tools
     this.server.setRequestHandler(ListToolsRequestSchema, async () => ({
       tools: [
+        ...(process.env.GODOT_MCP_HORRD === '1' ? horrdTools : []),
         {
           name: 'launch_editor',
           description: 'Launch Godot editor for a specific project',
@@ -930,6 +932,17 @@ class GodotServer {
     this.server.setRequestHandler(CallToolRequestSchema, async (request) => {
       this.logDebug(`Handling tool request: ${request.params.name}`);
       switch (request.params.name) {
+        case 'search_horrd_models':
+        case 'import_horrd_model':
+          if (process.env.GODOT_MCP_HORRD !== '1') {
+            return this.createErrorResponse('Horrd is disabled', ['Set GODOT_MCP_HORRD=1 to enable it']);
+          }
+          try {
+            const result = await runHorrd(request.params.name, request.params.arguments ?? {});
+            return { content: [{ type: 'text', text: JSON.stringify(result) }] };
+          } catch (error) {
+            return this.createErrorResponse(String(error), ['Check the model ID and project path']);
+          }
         case 'launch_editor':
           return await this.handleLaunchEditor(request.params.arguments);
         case 'run_project':
