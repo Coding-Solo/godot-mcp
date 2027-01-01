@@ -437,6 +437,12 @@ class GodotServer {
           normalizedKey = this.parameterMappings[key];
         }
         
+        // Node properties keep their own names: a script may export maxHealth
+        if (key === 'properties') {
+          result[key] = params[key];
+          continue;
+        }
+
         // Handle nested objects recursively
         if (typeof params[key] === 'object' && params[key] !== null && !Array.isArray(params[key])) {
           result[normalizedKey] = this.normalizeParameters(params[key] as OperationParams);
@@ -462,6 +468,12 @@ class GodotServer {
         // Convert camelCase to snake_case
         const snakeKey = this.reverseParameterMappings[key] || key.replace(/[A-Z]/g, letter => `_${letter.toLowerCase()}`);
         
+        // See normalizeParameters
+        if (key === 'properties') {
+          result[key] = params[key];
+          continue;
+        }
+
         // Handle nested objects recursively
         if (typeof params[key] === 'object' && params[key] !== null && !Array.isArray(params[key])) {
           result[snakeKey] = this.convertCamelToSnakeCase(params[key] as OperationParams);
