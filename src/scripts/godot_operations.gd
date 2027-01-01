@@ -4,6 +4,9 @@ extends SceneTree
 # Debug mode flag
 var debug_mode = false
 
+# Set by an operation once its result is saved or printed
+var succeeded = false
+
 func _init():
     var args = OS.get_cmdline_args()
     
@@ -75,7 +78,9 @@ func _init():
             log_error("Unknown operation: " + operation)
             quit(1)
     
-    quit()
+    # quit(1) inside an operation does not stop it, and a bare quit() here would
+    # turn the exit code back to 0.
+    quit(0 if succeeded else 1)
 
 # Logging functions
 func log_debug(message):
@@ -420,6 +425,7 @@ func create_scene(params):
                         print("Scene file exists but cannot be loaded. It may be corrupted or incomplete.")
                         # Continue anyway since the file exists
                     
+                    succeeded = true
                     print("Scene created successfully at: " + params.scene_path)
                 else:
                     printerr("All file existence checks failed despite successful save operation.")
@@ -429,6 +435,7 @@ func create_scene(params):
                 # In non-debug mode, just check if the file exists
                 var file_exists = FileAccess.file_exists(full_scene_path)
                 if file_exists:
+                    succeeded = true
                     print("Scene created successfully at: " + params.scene_path)
                 else:
                     printerr("Failed to create scene: " + params.scene_path)
@@ -541,6 +548,7 @@ func add_node(params):
         if debug_mode:
             print("Save result: " + str(save_error) + " (OK=" + str(OK) + ")")
         if save_error == OK:
+            succeeded = true
             if debug_mode:
                 var file_check_after = FileAccess.file_exists(absolute_scene_path)
                 print("File exists check after save: " + str(file_check_after))
@@ -668,6 +676,7 @@ func load_sprite(params):
             print("Save result: " + str(error) + " (OK=" + str(OK) + ")")
         
         if error == OK:
+            succeeded = true
             # Verify the file was actually updated
             if debug_mode:
                 var file_check_after = FileAccess.file_exists(full_scene_path)
@@ -847,6 +856,7 @@ func export_mesh_library(params):
             print("Save result: " + str(error) + " (OK=" + str(OK) + ")")
         
         if error == OK:
+            succeeded = true
             # Verify the file was actually created
             if debug_mode:
                 var file_check_after = FileAccess.file_exists(full_output_path)
@@ -942,6 +952,7 @@ func get_uid(params):
         }
         if debug_mode:
             print("UID result: " + JSON.stringify(result))
+        succeeded = true
         print(JSON.stringify(result))
     else:
         if debug_mode:
@@ -956,6 +967,7 @@ func get_uid(params):
         }
         if debug_mode:
             print("UID result: " + JSON.stringify(result))
+        succeeded = true
         print(JSON.stringify(result))
 
 # Resave all resources to update UID references
@@ -1084,6 +1096,7 @@ func resave_resources(params):
         print("- Scenes with errors: " + str(error_count))
         print("- Scripts/shaders missing UIDs: " + str(missing_uids))
         print("- UIDs successfully generated: " + str(generated_uids))
+    succeeded = true
     print("Resave operation complete")
 
 # Save changes to a scene file
@@ -1166,6 +1179,7 @@ func save_scene(params):
             print("Save result: " + str(error) + " (OK=" + str(OK) + ")")
         
         if error == OK:
+            succeeded = true
             # Verify the file was actually created/updated
             if debug_mode:
                 var file_check_after = FileAccess.file_exists(save_path)
