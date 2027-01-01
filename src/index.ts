@@ -39,6 +39,8 @@ interface GodotProcess {
   process: any;
   output: string[];
   errors: string[];
+  exited: boolean;
+  exitCode: number | null;
 }
 
 /**
@@ -1082,7 +1084,7 @@ class GodotServer {
       }
 
       // Kill any existing process
-      if (this.activeProcess) {
+      if (this.activeProcess && !this.activeProcess.exited) {
         this.logDebug('Killing existing Godot process before starting a new one');
         this.activeProcess.process.kill();
       }
@@ -1097,6 +1099,7 @@ class GodotServer {
       const process = spawn(this.godotPath!, cmdArgs, { stdio: 'pipe' });
       const output: string[] = [];
       const errors: string[] = [];
+      const run: GodotProcess = { process, output, errors, exited: false, exitCode: null };
 
       process.stdout?.on('data', (data: Buffer) => {
         const lines = data.toString().split('\n');
@@ -1116,19 +1119,18 @@ class GodotServer {
 
       process.on('exit', (code: number | null) => {
         this.logDebug(`Godot process exited with code ${code}`);
-        if (this.activeProcess && this.activeProcess.process === process) {
-          this.activeProcess = null;
-        }
+        // Keep the run: after a crash its output is what the caller needs
+        run.exited = true;
+        run.exitCode = code;
       });
 
       process.on('error', (err: Error) => {
         console.error('Failed to start Godot process:', err);
-        if (this.activeProcess && this.activeProcess.process === process) {
-          this.activeProcess = null;
-        }
+        errors.push(`Failed to start Godot process: ${err.message}`);
+        run.exited = true;
       });
 
-      this.activeProcess = { process, output, errors };
+      this.activeProcess = run;
 
       return {
         content: [
@@ -1173,6 +1175,7 @@ class GodotServer {
             {
               output: this.activeProcess.output,
               errors: this.activeProcess.errors,
+              ...(this.activeProcess.exited && { exitCode: this.activeProcess.exitCode }),
             },
             null,
             2
@@ -1197,9 +1200,10 @@ class GodotServer {
     }
 
     this.logDebug('Stopping active Godot process');
-    this.activeProcess.process.kill();
-    const output = this.activeProcess.output;
-    const errors = this.activeProcess.errors;
+    const { process, output, errors, exited, exitCode } = this.activeProcess;
+    if (!exited) {
+      process.kill();
+    }
     this.activeProcess = null;
 
     return {
@@ -1208,9 +1212,10 @@ class GodotServer {
           type: 'text',
           text: JSON.stringify(
             {
-              message: 'Godot project stopped',
+              message: exited ? 'Godot project had already exited' : 'Godot project stopped',
               finalOutput: output,
               finalErrors: errors,
+              ...(exited && { exitCode }),
             },
             null,
             2
