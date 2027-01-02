@@ -34,11 +34,11 @@
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "1.32.3",
-    "fs-extra": "^11.2.0"
+    "fs-extra": "^11.4.1"
   },
   "devDependencies": {
-    "@types/node": "^20.11.24",
-    "typescript": "^5.3.3"
+    "@types/node": "^20.19.43",
+    "typescript": "^7.1.2"
   },
   "engines": {
     "node": ">=18.0.0"
