@@ -187,12 +187,14 @@ describe('only allowed project folders are used', { concurrency: 4 }, () => {
 })
 
 describe('failures and replies', { concurrency: 4 }, () => {
-  it('reports an error when Godot cannot be started', async () => {
-    const p = h.makeProject()
-    const r = await h.callTool('create_scene', { projectPath: p, scenePath: 'b.tscn' }, { env: { GODOT_PATH: h.ROOT, PATH: '', Path: undefined } })
-    assert.equal(fs.existsSync(path.join(p, 'b.tscn')), false)
-    assert.equal(r.isError, true, r.text)
-  })
+  for (const tool of ['create_scene', 'run_project', 'launch_editor']) {
+    it(`${tool} reports an error when Godot cannot be started`, async () => {
+      const p = h.makeProject()
+      const env = { GODOT_PATH: h.ROOT, PATH: '', Path: undefined }
+      const r = await h.callTool(tool, { projectPath: p, scenePath: 'b.tscn' }, { env })
+      assert.equal(r.isError, true, r.text)
+    })
+  }
 
   it('reports an error and leaves the scene alone when the parent node is missing', async () => {
     const p = h.makeProject()

@@ -4,6 +4,10 @@ extends SceneTree
 # Debug mode flag
 var debug_mode = false
 
+# Process exit code. It stays 1 until an operation reports success, so a script
+# error or an early return is never mistaken for success.
+var exit_code = 1
+
 func _init():
     var args = OS.get_cmdline_args()
     
@@ -15,6 +19,7 @@ func _init():
     if script_index == -1:
         log_error("Could not find --script argument")
         quit(1)
+        return
     
     # The operation should be 2 positions after the script path (script_index + 1 is the script path itself)
     var operation_index = script_index + 2
@@ -25,6 +30,7 @@ func _init():
         log_error("Usage: godot --headless --script godot_operations.gd <operation> <json_params>")
         log_error("Not enough command-line arguments provided.")
         quit(1)
+        return
     
     # Log all arguments for debugging
     log_debug("All arguments: " + str(args))
@@ -49,10 +55,12 @@ func _init():
         log_error("Failed to parse JSON parameters: " + params_json)
         log_error("JSON Error: " + json.get_error_message() + " at line " + str(json.get_error_line()))
         quit(1)
+        return
     
     if not params:
         log_error("Failed to parse JSON parameters: " + params_json)
         quit(1)
+        return
     
     log_info("Executing operation: " + operation)
     
@@ -74,8 +82,9 @@ func _init():
         _:
             log_error("Unknown operation: " + operation)
             quit(1)
+            return
     
-    quit()
+    quit(exit_code)
 
 # Logging functions
 func log_debug(message):
@@ -177,13 +186,6 @@ func create_scene(params):
         print("- user:// path: " + project_user_path)
         print("- Globalized res:// path: " + global_res_path)
         print("- Globalized user:// path: " + global_user_path)
-        
-        # Print some common environment variables for debugging
-        print("Environment variables:")
-        var env_vars = ["PATH", "HOME", "USER", "TEMP", "GODOT_PATH"]
-        for env_var in env_vars:
-            if OS.has_environment(env_var):
-                print("  " + env_var + " = " + OS.get_environment(env_var))
     
     # Normalize the scene path
     var full_scene_path = params.scene_path
@@ -240,7 +242,7 @@ func create_scene(params):
         printerr("Failed to instantiate node of type: " + root_node_type)
         printerr("Make sure the class exists and can be instantiated")
         printerr("Check if the class is registered in ClassDB or available as a script")
-        quit(1)
+        return
     
     scene_root.name = "root"
     if debug_mode:
@@ -315,7 +317,7 @@ func create_scene(params):
                     if make_dir_error != OK:
                         printerr("Failed to create directory using absolute path")
                         printerr("Error code: " + str(make_dir_error))
-                        quit(1)
+                        return
                 else:
                     # Create the directory using the DirAccess instance
                     if debug_mode:
@@ -327,7 +329,7 @@ func create_scene(params):
                     if make_dir_error != OK:
                         printerr("Failed to create directory: " + scene_dir_relative)
                         printerr("Error code: " + str(make_dir_error))
-                        quit(1)
+                        return
                 
                 # Verify the directory was created
                 dir_exists = DirAccess.dir_exists_absolute(scene_dir_abs)
@@ -337,7 +339,7 @@ func create_scene(params):
                 if not dir_exists:
                     printerr("Directory reported as created but does not exist: " + scene_dir_abs)
                     printerr("This may indicate a problem with path resolution or permissions")
-                    quit(1)
+                    return
             elif debug_mode:
                 print("Directory already exists: " + scene_dir_abs)
         
@@ -405,7 +407,7 @@ func create_scene(params):
                     
                     # Return error since we couldn't create the scene file
                     printerr("Failed to create scene: " + params.scene_path)
-                    quit(1)
+                    return
                 
                 # If we get here, at least one of our file checks passed
                 if file_check_abs or file_check_res or res_exists:
@@ -420,19 +422,21 @@ func create_scene(params):
                         print("Scene file exists but cannot be loaded. It may be corrupted or incomplete.")
                         # Continue anyway since the file exists
                     
+                    exit_code = 0
                     print("Scene created successfully at: " + params.scene_path)
                 else:
                     printerr("All file existence checks failed despite successful save operation.")
                     printerr("This indicates a serious issue with file system access or path resolution.")
-                    quit(1)
+                    return
             else:
                 # In non-debug mode, just check if the file exists
                 var file_exists = FileAccess.file_exists(full_scene_path)
                 if file_exists:
+                    exit_code = 0
                     print("Scene created successfully at: " + params.scene_path)
                 else:
                     printerr("Failed to create scene: " + params.scene_path)
-                    quit(1)
+                    return
         else:
             # Handle specific error codes
             var error_message = "Failed to save scene. Error code: " + str(save_error)
@@ -447,11 +451,11 @@ func create_scene(params):
                 error_message += " (ERR_FILE_NO_PERMISSION - No permission to write the scene file)"
             
             printerr(error_message)
-            quit(1)
+            return
     else:
         printerr("Failed to pack scene: " + str(result))
         printerr("Error code: " + str(result))
-        quit(1)
+        return
 
 # Add a node to an existing scene
 func add_node(params):
@@ -469,12 +473,12 @@ func add_node(params):
     
     if not FileAccess.file_exists(absolute_scene_path):
         printerr("Scene file does not exist at: " + absolute_scene_path)
-        quit(1)
+        return
     
     var scene = load(full_scene_path)
     if not scene:
         printerr("Failed to load scene: " + full_scene_path)
-        quit(1)
+        return
     
     if debug_mode:
         print("Scene loaded successfully")
@@ -494,7 +498,7 @@ func add_node(params):
         parent = scene_root.get_node(parent_path.replace("root/", ""))
         if not parent:
             printerr("Parent node not found: " + parent_path)
-            quit(1)
+            return
     if debug_mode:
         print("Parent node found: " + parent.name)
     
@@ -505,7 +509,7 @@ func add_node(params):
         printerr("Failed to instantiate node of type: " + params.node_type)
         printerr("Make sure the class exists and can be instantiated")
         printerr("Check if the class is registered in ClassDB or available as a script")
-        quit(1)
+        return
     new_node.name = params.node_name
     if debug_mode:
         print("New node created with name: " + new_node.name)
@@ -545,10 +549,12 @@ func add_node(params):
                 var file_check_after = FileAccess.file_exists(absolute_scene_path)
                 print("File exists check after save: " + str(file_check_after))
                 if file_check_after:
+                    exit_code = 0
                     print("Node '" + params.node_name + "' of type '" + params.node_type + "' added successfully")
                 else:
                     printerr("File reported as saved but does not exist at: " + absolute_scene_path)
             else:
+                exit_code = 0
                 print("Node '" + params.node_name + "' of type '" + params.node_type + "' added successfully")
         else:
             printerr("Failed to save scene: " + str(save_error))
@@ -577,7 +583,7 @@ func load_sprite(params):
         # Get the absolute path for reference
         var absolute_path = ProjectSettings.globalize_path(full_scene_path)
         printerr("Absolute file path that doesn't exist: " + absolute_path)
-        quit(1)
+        return
     
     # Ensure the texture path starts with res:// for Godot's resource system
     var full_texture_path = params.texture_path
@@ -591,7 +597,7 @@ func load_sprite(params):
     var scene = load(full_scene_path)
     if not scene:
         printerr("Failed to load scene: " + full_scene_path)
-        quit(1)
+        return
     
     if debug_mode:
         print("Scene loaded successfully")
@@ -624,14 +630,14 @@ func load_sprite(params):
     
     if not sprite_node:
         printerr("Node not found: " + params.node_path)
-        quit(1)
+        return
     
     # Check if the node is a Sprite2D or compatible type
     if debug_mode:
         print("Node class: " + sprite_node.get_class())
     if not (sprite_node is Sprite2D or sprite_node is Sprite3D or sprite_node is TextureRect):
         printerr("Node is not a sprite-compatible type: " + sprite_node.get_class())
-        quit(1)
+        return
     
     # Load the texture
     if debug_mode:
@@ -639,7 +645,7 @@ func load_sprite(params):
     var texture = load(full_texture_path)
     if not texture:
         printerr("Failed to load texture: " + full_texture_path)
-        quit(1)
+        return
     
     if debug_mode:
         print("Texture loaded successfully")
@@ -674,6 +680,7 @@ func load_sprite(params):
                 print("File exists check after save: " + str(file_check_after))
                 
                 if file_check_after:
+                    exit_code = 0
                     print("Sprite loaded successfully with texture: " + full_texture_path)
                     # Get the absolute path for reference
                     var absolute_path = ProjectSettings.globalize_path(full_scene_path)
@@ -681,6 +688,7 @@ func load_sprite(params):
                 else:
                     printerr("File reported as saved but does not exist at: " + full_scene_path)
             else:
+                exit_code = 0
                 print("Sprite loaded successfully with texture: " + full_texture_path)
         else:
             printerr("Failed to save scene: " + str(error))
@@ -717,7 +725,7 @@ func export_mesh_library(params):
         # Get the absolute path for reference
         var absolute_path = ProjectSettings.globalize_path(full_scene_path)
         printerr("Absolute file path that doesn't exist: " + absolute_path)
-        quit(1)
+        return
     
     # Load the scene
     if debug_mode:
@@ -725,7 +733,7 @@ func export_mesh_library(params):
     var scene = load(full_scene_path)
     if not scene:
         printerr("Failed to load scene: " + full_scene_path)
-        quit(1)
+        return
     
     if debug_mode:
         print("Scene loaded successfully")
@@ -824,7 +832,7 @@ func export_mesh_library(params):
     if dir == null:
         printerr("Failed to open res:// directory")
         printerr("DirAccess error: " + str(DirAccess.get_open_error()))
-        quit(1)
+        return
         
     var output_dir = full_output_path.get_base_dir()
     if debug_mode:
@@ -836,7 +844,7 @@ func export_mesh_library(params):
         var error = dir.make_dir_recursive(output_dir.substr(6))  # Remove "res://" prefix
         if error != OK:
             printerr("Failed to create directory: " + output_dir + ", error: " + str(error))
-            quit(1)
+            return
     
     # Save the mesh library
     if item_id > 0:
@@ -853,6 +861,7 @@ func export_mesh_library(params):
                 print("File exists check after save: " + str(file_check_after))
                 
                 if file_check_after:
+                    exit_code = 0
                     print("MeshLibrary exported successfully with " + str(item_id) + " items to: " + full_output_path)
                     # Get the absolute path for reference
                     var absolute_path = ProjectSettings.globalize_path(full_output_path)
@@ -860,6 +869,7 @@ func export_mesh_library(params):
                 else:
                     printerr("File reported as saved but does not exist at: " + full_output_path)
             else:
+                exit_code = 0
                 print("MeshLibrary exported successfully with " + str(item_id) + " items to: " + full_output_path)
         else:
             printerr("Failed to save MeshLibrary: " + str(error))
@@ -889,7 +899,7 @@ func find_files(path, extension):
 func get_uid(params):
     if not params.has("file_path"):
         printerr("File path is required")
-        quit(1)
+        return
     
     # Ensure the file path starts with res:// for Godot's resource system
     var file_path = params.file_path
@@ -913,7 +923,7 @@ func get_uid(params):
     if not file_check:
         printerr("File does not exist at: " + file_path)
         printerr("Absolute file path that doesn't exist: " + absolute_path)
-        quit(1)
+        return
     
     # Check if the UID file exists
     var uid_path = file_path + ".uid"
@@ -942,6 +952,7 @@ func get_uid(params):
         }
         if debug_mode:
             print("UID result: " + JSON.stringify(result))
+        exit_code = 0
         print(JSON.stringify(result))
     else:
         if debug_mode:
@@ -956,6 +967,7 @@ func get_uid(params):
         }
         if debug_mode:
             print("UID result: " + JSON.stringify(result))
+        exit_code = 0
         print(JSON.stringify(result))
 
 # Resave all resources to update UID references
@@ -1084,6 +1096,8 @@ func resave_resources(params):
         print("- Scenes with errors: " + str(error_count))
         print("- Scripts/shaders missing UIDs: " + str(missing_uids))
         print("- UIDs successfully generated: " + str(generated_uids))
+    if error_count == 0 and generated_uids == missing_uids:
+        exit_code = 0
     print("Resave operation complete")
 
 # Save changes to a scene file
@@ -1108,13 +1122,13 @@ func save_scene(params):
         # Get the absolute path for reference
         var absolute_path = ProjectSettings.globalize_path(full_scene_path)
         printerr("Absolute file path that doesn't exist: " + absolute_path)
-        quit(1)
+        return
     
     # Load the scene
     var scene = load(full_scene_path)
     if not scene:
         printerr("Failed to load scene: " + full_scene_path)
-        quit(1)
+        return
     
     if debug_mode:
         print("Scene loaded successfully")
@@ -1138,7 +1152,7 @@ func save_scene(params):
         if dir == null:
             printerr("Failed to open res:// directory")
             printerr("DirAccess error: " + str(DirAccess.get_open_error()))
-            quit(1)
+            return
             
         var scene_dir = save_path.get_base_dir()
         if debug_mode:
@@ -1150,7 +1164,7 @@ func save_scene(params):
             var error = dir.make_dir_recursive(scene_dir.substr(6))  # Remove "res://" prefix
             if error != OK:
                 printerr("Failed to create directory: " + scene_dir + ", error: " + str(error))
-                quit(1)
+                return
     
     # Create a packed scene
     var packed_scene = PackedScene.new()
@@ -1172,6 +1186,7 @@ func save_scene(params):
                 print("File exists check after save: " + str(file_check_after))
                 
                 if file_check_after:
+                    exit_code = 0
                     print("Scene saved successfully to: " + save_path)
                     # Get the absolute path for reference
                     var absolute_path = ProjectSettings.globalize_path(save_path)
@@ -1179,6 +1194,7 @@ func save_scene(params):
                 else:
                     printerr("File reported as saved but does not exist at: " + save_path)
             else:
+                exit_code = 0
                 print("Scene saved successfully to: " + save_path)
         else:
             printerr("Failed to save scene: " + str(error))

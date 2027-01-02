@@ -11,6 +11,7 @@ import { fileURLToPath } from 'url';
 import { join, dirname, basename, normalize } from 'path';
 import { existsSync, readdirSync, mkdirSync } from 'fs';
 import { spawn, execFile } from 'child_process';
+import { once } from 'events';
 import { promisify } from 'util';
 
 import { Server } from '@modelcontextprotocol/sdk/server/index.js';
@@ -479,13 +480,14 @@ class GodotServer {
    * @param operation The operation to execute
    * @param params The parameters for the operation
    * @param projectPath The path to the Godot project
-   * @returns The stdout and stderr from the operation
+   * @returns The stdout and stderr from the operation, and whether it failed
+   * @throws If Godot could not be started or did not exit by itself
    */
   private async executeOperation(
     operation: string,
     params: OperationParams,
     projectPath: string
-  ): Promise<{ stdout: string; stderr: string }> {
+  ): Promise<{ stdout: string; stderr: string; failed: boolean }> {
     this.logDebug(`Executing operation: ${operation} in project: ${projectPath}`);
     this.logDebug(`Original operation params: ${JSON.stringify(params)}`);
 
@@ -527,14 +529,16 @@ class GodotServer {
 
       const { stdout, stderr } = await execFileAsync(this.godotPath!, args);
 
-      return { stdout: stdout ?? '', stderr: stderr ?? '' };
+      return { stdout: stdout ?? '', stderr: stderr ?? '', failed: false };
     } catch (error: unknown) {
-      // If execFileAsync throws, it still contains stdout/stderr
-      if (error instanceof Error && 'stdout' in error && 'stderr' in error) {
-        const execError = error as Error & { stdout: string; stderr: string };
+      // A numeric code means Godot ran and reported a failure. Anything else
+      // (e.g. ENOENT) means it did not run to completion.
+      const execError = error as { code?: unknown; stdout?: string; stderr?: string };
+      if (typeof execError.code === 'number') {
         return {
           stdout: execError.stdout ?? '',
           stderr: execError.stderr ?? '',
+          failed: true,
         };
       }
 
@@ -1025,6 +1029,9 @@ class GodotServer {
         console.error('Failed to start Godot editor:', err);
       });
 
+      // Rejects if the process could not be started
+      await once(process, 'spawn');
+
       return {
         content: [
           {
@@ -1129,6 +1136,9 @@ class GodotServer {
       });
 
       this.activeProcess = { process, output, errors };
+
+      // Rejects if the process could not be started
+      await once(process, 'spawn');
 
       return {
         content: [
@@ -1525,9 +1535,9 @@ class GodotServer {
       };
 
       // Execute the operation
-      const { stdout, stderr } = await this.executeOperation('create_scene', params, args.projectPath);
+      const { stdout, stderr, failed } = await this.executeOperation('create_scene', params, args.projectPath);
 
-      if (stderr && stderr.includes('Failed to')) {
+      if (failed) {
         return this.createErrorResponse(
           `Failed to create scene: ${stderr}`,
           [
@@ -1628,9 +1638,9 @@ class GodotServer {
       }
 
       // Execute the operation
-      const { stdout, stderr } = await this.executeOperation('add_node', params, args.projectPath);
+      const { stdout, stderr, failed } = await this.executeOperation('add_node', params, args.projectPath);
 
-      if (stderr && stderr.includes('Failed to')) {
+      if (failed) {
         return this.createErrorResponse(
           `Failed to add node: ${stderr}`,
           [
@@ -1732,9 +1742,9 @@ class GodotServer {
       };
 
       // Execute the operation
-      const { stdout, stderr } = await this.executeOperation('load_sprite', params, args.projectPath);
+      const { stdout, stderr, failed } = await this.executeOperation('load_sprite', params, args.projectPath);
 
-      if (stderr && stderr.includes('Failed to')) {
+      if (failed) {
         return this.createErrorResponse(
           `Failed to load sprite: ${stderr}`,
           [
@@ -1827,9 +1837,9 @@ class GodotServer {
       }
 
       // Execute the operation
-      const { stdout, stderr } = await this.executeOperation('export_mesh_library', params, args.projectPath);
+      const { stdout, stderr, failed } = await this.executeOperation('export_mesh_library', params, args.projectPath);
 
-      if (stderr && stderr.includes('Failed to')) {
+      if (failed) {
         return this.createErrorResponse(
           `Failed to export mesh library: ${stderr}`,
           [
@@ -1925,9 +1935,9 @@ class GodotServer {
       }
 
       // Execute the operation
-      const { stdout, stderr } = await this.executeOperation('save_scene', params, args.projectPath);
+      const { stdout, stderr, failed } = await this.executeOperation('save_scene', params, args.projectPath);
 
-      if (stderr && stderr.includes('Failed to')) {
+      if (failed) {
         return this.createErrorResponse(
           `Failed to save scene: ${stderr}`,
           [
@@ -2036,9 +2046,9 @@ class GodotServer {
       };
 
       // Execute the operation
-      const { stdout, stderr } = await this.executeOperation('get_uid', params, args.projectPath);
+      const { stdout, stderr, failed } = await this.executeOperation('get_uid', params, args.projectPath);
 
-      if (stderr && stderr.includes('Failed to')) {
+      if (failed) {
         return this.createErrorResponse(
           `Failed to get UID: ${stderr}`,
           [
@@ -2136,9 +2146,9 @@ class GodotServer {
       };
 
       // Execute the operation
-      const { stdout, stderr } = await this.executeOperation('resave_resources', params, args.projectPath);
+      const { stdout, stderr, failed } = await this.executeOperation('resave_resources', params, args.projectPath);
 
-      if (stderr && stderr.includes('Failed to')) {
+      if (failed) {
         return this.createErrorResponse(
           `Failed to update project UIDs: ${stderr}`,
           [
