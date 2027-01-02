@@ -28,7 +28,7 @@ By participating in this project, you agree to maintain a respectful and inclusi
 1. Fork the repository
 2. Create a new branch for your feature or bugfix (`git checkout -b feature/amazing-feature`)
 3. Make your changes
-4. Run tests if available
+4. Run the tests with `npm test`
 5. Commit your changes with clear commit messages
 6. Push to your branch (`git push origin feature/amazing-feature`)
 7. Open a Pull Request
@@ -41,15 +41,18 @@ By participating in this project, you agree to maintain a respectful and inclusi
 2. Install dependencies with `npm install`
 3. Build the project with `npm run build`
 4. For development with auto-rebuild, use `npm run watch`
+5. Run the tests with `npm test`. They need Godot 4.4 or later; set `GODOT_PATH` to the executable file. A Godot window opens briefly during the run
 
 ### Project Structure
 
 ```
 godot-mcp/
 ├── src/             # Source code
-│   └── index.ts     # Main server implementation
+│   ├── index.ts     # Main server implementation
+│   ├── resource-inspector.ts  # Finds scripts in resource files without loading them
+│   └── scripts/     # GDScript that runs inside Godot
 ├── build/           # Compiled JavaScript (generated)
-├── tests/           # Test files (future)
+├── test/            # Test files
 ├── examples/        # Example Godot projects (future)
 ├── LICENSE          # MIT License
 ├── README.md        # Documentation
@@ -85,6 +88,9 @@ When adding new tools to the MCP server:
 1. Define the tool in the `setupToolHandlers` method
 2. Create a handler method for the tool
 3. Add proper input validation and error handling
+   - Call `restrictToProject` for every tool that takes a project path, and list its file arguments
+   - Before loading a resource chosen by the caller, check it with `inspectResource` and ask with `requestApproval`
+   - In `godot_operations.gd`, `return` after an error and set `exit_code = 0` only on success
 4. Update the README.md with documentation for the new tool
 5. Update the Features section in the README.md
 6. Update the autoApprove section in the configuration examples

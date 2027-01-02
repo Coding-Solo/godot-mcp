@@ -86,18 +86,22 @@ Godot MCP enables AI agents to launch the Godot editor, run projects, capture de
 
 ## Quick Start
 
+`GODOT_MCP_ALLOWED_ROOTS` is required. Set it to the folder that contains your Godot projects; tools refuse to open projects anywhere else. See [Security](#security).
+
+> **Note:** npm release 0.1.1 does not include the protections described under [Security](#security). Until a newer release is published, [build from source](#building-from-source).
+
 ### Claude Code
 
 ```bash
-claude mcp add godot -- npx @coding-solo/godot-mcp
+claude mcp add godot -e GODOT_MCP_ALLOWED_ROOTS=/path/to/projects -- npx @coding-solo/godot-mcp
 ```
 
 That's it. Restart Claude Code and your Godot MCP tools are available.
 
-With environment variables:
+With more environment variables:
 
 ```bash
-claude mcp add godot -e GODOT_PATH=/path/to/godot -e DEBUG=true -- npx @coding-solo/godot-mcp
+claude mcp add godot -e GODOT_MCP_ALLOWED_ROOTS=/path/to/projects -e GODOT_PATH=/path/to/godot -e DEBUG=true -- npx @coding-solo/godot-mcp
 ```
 
 <details>
@@ -112,6 +116,7 @@ Add to your Cline MCP settings file (`~/Library/Application Support/Code/User/gl
       "command": "npx",
       "args": ["@coding-solo/godot-mcp"],
       "env": {
+        "GODOT_MCP_ALLOWED_ROOTS": "/path/to/projects",
         "DEBUG": "true"
       },
       "disabled": false,
@@ -150,7 +155,8 @@ Add to your Cline MCP settings file (`~/Library/Application Support/Code/User/gl
    - Type: `command`
    - Command: `npx @coding-solo/godot-mcp`
 4. Click "Add"
-5. You may need to press the refresh button in the top right corner of the MCP server card to populate the tool list
+5. Set the `GODOT_MCP_ALLOWED_ROOTS` environment variable for the server, as in the configuration below
+6. You may need to press the refresh button in the top right corner of the MCP server card to populate the tool list
 
 **Using Project-Specific Configuration:**
 
@@ -163,6 +169,7 @@ Create a file at `.cursor/mcp.json` in your project directory:
       "command": "npx",
       "args": ["@coding-solo/godot-mcp"],
       "env": {
+        "GODOT_MCP_ALLOWED_ROOTS": "/path/to/projects",
         "DEBUG": "true"
       }
     }
@@ -184,6 +191,7 @@ For any MCP-compatible client, use this configuration:
       "command": "npx",
       "args": ["@coding-solo/godot-mcp"],
       "env": {
+        "GODOT_MCP_ALLOWED_ROOTS": "/path/to/projects",
         "GODOT_PATH": "/path/to/godot",
         "DEBUG": "true"
       }
@@ -198,11 +206,11 @@ For any MCP-compatible client, use this configuration:
 
 | Variable | Description |
 |----------|-------------|
+| `GODOT_MCP_ALLOWED_ROOTS` | **Required.** Absolute paths of the folders whose projects may be opened, including subfolders. Separate several with `;` on Windows and `:` elsewhere |
 | `GODOT_PATH` | Path to the Godot executable (overrides automatic detection) |
 | `DEBUG` | Set to `"true"` to enable detailed server-side debug logging |
 
-<details>
-<summary><strong>Building from Source</strong></summary>
+### Building from Source
 
 ```bash
 git clone https://github.com/Coding-Solo/godot-mcp.git
@@ -211,10 +219,24 @@ npm install
 npm run build
 ```
 
-Then point your MCP client to `build/index.js` instead of using `npx`.
+Then point your MCP client to `build/index.js` instead of using `npx`, for example:
 
-</details>
+```bash
+claude mcp add godot -e GODOT_MCP_ALLOWED_ROOTS=/path/to/projects -- node /path/to/godot-mcp/build/index.js
+```
 
+## Security
+
+Godot projects contain code, and Godot can run it when a project or a resource is merely opened. The server limits this in three ways:
+
+- **Allowed folders**: Projects outside `GODOT_MCP_ALLOWED_ROOTS` are refused, and so are files outside the project, including through links.
+- **Approval**: `add_node` and `load_sprite` check resource files before loading them, and ask you first if a file contains a script or cannot be checked. Binary files cannot be checked, which includes imported audio. `add_node` and `create_scene` also ask before creating a class defined by the project (`class_name`). If your MCP client does not support [elicitation](https://modelcontextprotocol.io/specification/2025-11-25/client/elicitation), these actions are blocked instead.
+- **No direct scripts**: Script files cannot be set as node properties.
+
+What this does not cover:
+
+- **Projects in an allowed folder are trusted.** Their autoloads and the scripts already attached to their scenes run without asking, as they do in the editor. Review a downloaded project before you move it into an allowed folder.
+- `run_project` and `launch_editor` run the project's code by design. Consider leaving them out of your client's auto-approve list.
 
 ## Architecture
 
@@ -229,6 +251,7 @@ The bundled script accepts operation type and parameters as JSON, allowing for f
 
 - **Godot Not Found**: Set the `GODOT_PATH` environment variable to your Godot executable path
 - **Connection Issues**: Ensure the server is running and restart your AI assistant
+- **"No project folder is allowed yet" or "Project is outside the allowed folders"**: Add the folder to `GODOT_MCP_ALLOWED_ROOTS` and restart the server
 - **Invalid Project Path**: Ensure the path points to a directory containing a `project.godot` file
 - **Build Issues**: Make sure all dependencies are installed by running `npm install`
 
