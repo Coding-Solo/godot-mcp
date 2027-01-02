@@ -30,7 +30,7 @@
     "build": "tsc && node scripts/build.js",
     "inspector": "npx @modelcontextprotocol/inspector build/index.js",
     "prepare": "npm run build",
-    "test": "npm run build && node --test test/script-execution.test.mjs",
+    "test": "npm run build && node --test test/resource-inspector.test.mjs test/script-execution.test.mjs",
     "watch": "tsc --watch"
   },
   "dependencies": {

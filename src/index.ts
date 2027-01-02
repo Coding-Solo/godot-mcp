@@ -23,6 +23,8 @@ import {
   McpError,
 } from '@modelcontextprotocol/sdk/types.js';
 
+import { inspectResource, isInside, isScriptFile } from './resource-inspector.js';
+
 // Check if debug mode is enabled
 const DEBUG_MODE: boolean = process.env.DEBUG === 'true';
 const GODOT_DEBUG_MODE: boolean = true; // Always use GODOT DEBUG MODE
@@ -235,14 +237,6 @@ class GodotServer {
   }
 
   /**
-   * Whether a path is a folder itself or something below it. Both must be real paths.
-   */
-  private isInside(folder: string, path: string): boolean {
-    const rel = relative(folder, path);
-    return rel !== '..' && !rel.startsWith(`..${sep}`) && !isAbsolute(rel);
-  }
-
-  /**
    * Resolve links in a path whose last parts may not exist yet
    * @throws If a part of the path is a broken link
    */
@@ -254,6 +248,23 @@ class GodotServer {
       if (lstatSync(path, { throwIfNoEntry: false }) || dirname(path) === path) throw error;
       return join(this.realPathOfNewFile(dirname(path)), basename(path));
     }
+  }
+
+  /**
+   * Convert a path inside the project to one relative to the project
+   * @returns The relative path, or null if the path leads outside the project
+   */
+  private toProjectRelative(projectPath: string, path: string): string | null {
+    const file = resolve(projectPath, path.replace(/^res:\/\//, ''));
+    try {
+      if (!isInside(projectPath, file) || !isInside(projectPath, this.realPathOfNewFile(file))) return null;
+    } catch (error) {
+      this.logDebug(`Could not resolve ${file}: ${error}`);
+      return null;
+    }
+    const rel = relative(projectPath, file).split(sep).join('/');
+    // ":" selects a part of a file, both in Godot (a.tres::1) and in Windows
+    return rel.includes(':') ? null : rel;
   }
 
   /**
@@ -281,7 +292,7 @@ class GodotServer {
         'Use list_projects to find valid Godot projects',
       ]);
     }
-    if (!roots.some((root) => this.isInside(root, projectPath))) {
+    if (!roots.some((root) => isInside(root, projectPath))) {
       return this.createErrorResponse(`Project is outside the allowed folders: ${projectPath}`, [
         `Use a project in one of the allowed folders: ${roots.join(', ')}`,
         'If the user trusts this project, ask them to add its folder to GODOT_MCP_ALLOWED_ROOTS and restart the server',
@@ -290,23 +301,101 @@ class GodotServer {
 
     for (const key of fileKeys) {
       if (!args[key]) continue;
-      const file = resolve(projectPath, args[key].replace(/^res:\/\//, ''));
-      let inside = false;
-      try {
-        inside = this.isInside(projectPath, file) && this.isInside(projectPath, this.realPathOfNewFile(file));
-      } catch (error) {
-        this.logDebug(`Could not resolve ${file}: ${error}`);
-      }
-      if (!inside) {
+      const file = this.toProjectRelative(projectPath, args[key]);
+      if (file === null) {
         return this.createErrorResponse(`Path is outside the project: ${args[key]}`, [
           'Provide a path relative to the project directory',
         ]);
       }
-      args[key] = relative(projectPath, file).split(sep).join('/');
+      args[key] = file;
     }
 
     args.projectPath = projectPath;
     return null;
+  }
+
+  /**
+   * Ask the user directly whether project code may run. The model cannot answer this.
+   * @param findings What would run
+   * @returns An error response if the user did not approve, or null if they did
+   */
+  private async requestApproval(findings: string[]): Promise<any> {
+    // File names come from the project, so keep them from imitating other text
+    const lines = findings.map((finding) => `- ${finding.replace(/[^\x20-\x7e\u00a1-\u1fff\u3000-\ud7ff]/g, '?').slice(0, 300)}`);
+    const shown = lines.slice(0, 10);
+    if (lines.length > shown.length) shown.push(`- and ${lines.length - shown.length} more`);
+    const list = shown.join('\n');
+
+    if (!this.server.getClientCapabilities()?.elicitation) {
+      return this.createErrorResponse(`Blocked: this would run or load project code without the user's approval\n${list}`, [
+        'This MCP client cannot show approval prompts. Use one that supports elicitation, or make this change in the Godot editor',
+      ]);
+    }
+
+    let action: string;
+    try {
+      const answer = await this.server.elicitInput(
+        {
+          message: `This action can run code from the project:\n${list}\n\nAllow it this time?`,
+          requestedSchema: { type: 'object', properties: {} },
+        },
+        { timeout: 10 * 60 * 1000 }
+      );
+      action = answer.action;
+    } catch (error) {
+      action = `failed (${error instanceof Error ? error.message : error})`;
+    }
+    if (action === 'accept') return null;
+    return this.createErrorResponse(`Not approved by the user: ${action}\n${list}`, [
+      'Nothing was changed. Do not try again unless the user asks for it',
+    ]);
+  }
+
+  /**
+   * Execute an operation that creates a node. If the node type is a class defined by the
+   * project, Godot stops before creating it and the user is asked first.
+   */
+  private async executeNodeOperation(operation: string, params: OperationParams, projectPath: string) {
+    const result = await this.executeOperation(operation, params, projectPath);
+    const request = result.failed && /^\[NEEDS_APPROVAL\] (.+)$/m.exec(result.stdout.replace(/\r/g, ''));
+    if (!request) return { ...result, refusal: null };
+
+    const { class: className, path } = JSON.parse(request[1]);
+    const refusal = await this.requestApproval([`class ${className} (script ${path})`]);
+    if (refusal) return { ...result, refusal };
+    return {
+      ...(await this.executeOperation(operation, { ...params, approvedClass: className }, projectPath)),
+      refusal: null,
+    };
+  }
+
+  /**
+   * Check the files that add_node would load for its properties
+   * @returns An error response if they are refused, or null. Paths are normalized in place.
+   */
+  private async checkProperties(projectPath: string, properties: any): Promise<any> {
+    if (typeof properties !== 'object' || Array.isArray(properties)) {
+      return this.createErrorResponse('Invalid properties', ['Provide an object with property names and values']);
+    }
+    const findings: string[] = [];
+    for (const [name, value] of Object.entries(properties)) {
+      const isResource = typeof value === 'string' && value.startsWith('res://');
+      if (name === 'script' || (isResource && isScriptFile(value))) {
+        return this.createErrorResponse(`Scripts cannot be attached with add_node: ${name}`, [
+          'Attach the script in the Godot editor',
+        ]);
+      }
+      if (!isResource) continue;
+      const file = this.validatePath(value) ? this.toProjectRelative(projectPath, value) : null;
+      if (file === null) {
+        return this.createErrorResponse(`Path is outside the project: ${value}`, [
+          'Provide a res:// path inside the project',
+        ]);
+      }
+      properties[name] = `res://${file}`;
+      findings.push(...inspectResource(projectPath, properties[name]));
+    }
+    return findings.length > 0 ? this.requestApproval([...new Set(findings)]) : null;
   }
 
   /**
@@ -906,7 +995,7 @@ class GodotServer {
               },
               properties: {
                 type: 'object',
-                description: 'Optional properties to set on the node',
+                description: 'Optional properties to set on the node. res:// paths are loaded as resources; the user is asked first if they contain scripts. Scripts themselves cannot be attached',
               },
             },
             required: ['projectPath', 'scenePath', 'nodeType', 'nodeName'],
@@ -1621,7 +1710,7 @@ class GodotServer {
     if (!this.validateClassName(rootNodeType)) {
       return this.createErrorResponse(
         'Invalid rootNodeType',
-        ['rootNodeType must be a built-in Godot class name (no paths, no file extensions)']
+        ['rootNodeType must be a Godot class name (no paths, no file extensions)']
       );
     }
 
@@ -1648,7 +1737,9 @@ class GodotServer {
       };
 
       // Execute the operation
-      const { stdout, stderr, failed } = await this.executeOperation('create_scene', params, args.projectPath);
+      const { stdout, stderr, failed, refusal } = await this.executeNodeOperation('create_scene', params, args.projectPath);
+
+      if (refusal) return refusal;
 
       if (failed) {
         return this.createErrorResponse(
@@ -1705,7 +1796,7 @@ class GodotServer {
     if (!this.validateClassName(args.nodeType)) {
       return this.createErrorResponse(
         'Invalid nodeType',
-        ['nodeType must be a built-in Godot class name (no paths, no file extensions)']
+        ['nodeType must be a Godot class name (no paths, no file extensions)']
       );
     }
 
@@ -1750,11 +1841,15 @@ class GodotServer {
       }
 
       if (args.properties) {
+        const refusal = await this.checkProperties(args.projectPath, args.properties);
+        if (refusal) return refusal;
         params.properties = args.properties;
       }
 
       // Execute the operation
-      const { stdout, stderr, failed } = await this.executeOperation('add_node', params, args.projectPath);
+      const { stdout, stderr, failed, refusal } = await this.executeNodeOperation('add_node', params, args.projectPath);
+
+      if (refusal) return refusal;
 
       if (failed) {
         return this.createErrorResponse(
@@ -1851,6 +1946,13 @@ class GodotServer {
             'Upload or create the texture file first',
           ]
         );
+      }
+
+      // Loading the texture runs any script it refers to
+      const findings = inspectResource(args.projectPath, `res://${args.texturePath}`);
+      if (findings.length > 0) {
+        const refusal = await this.requestApproval(findings);
+        if (refusal) return refusal;
       }
 
       // Prepare parameters for the operation (already in camelCase)

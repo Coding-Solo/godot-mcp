@@ -129,6 +129,18 @@ func get_script_by_name(name_of_class):
     printerr("Could not find script for class: " + name_of_class)
     return null
 
+# Creating a class defined by the project runs its script. Unless the server has passed
+# the user's approval for this class, report it and return true so the caller stops.
+func needs_class_approval(name_of_class, params):
+    if ClassDB.class_exists(name_of_class) or params.get("approved_class", "") == name_of_class:
+        return false
+    for global_class in ProjectSettings.get_global_class_list():
+        if global_class["class"] == name_of_class:
+            print("[NEEDS_APPROVAL] " + JSON.stringify({"class": name_of_class, "path": global_class["path"]}))
+            printerr("Failed to create node: class " + name_of_class + " needs the user's approval")
+            return true
+    return false
+
 # Instantiate a class by name
 func instantiate_class(name_of_class):
     if name_of_class.is_empty():
@@ -235,6 +247,9 @@ func create_scene(params):
         root_node_type = params.root_node_type
     if debug_mode:
         print("Root node type: " + root_node_type)
+    
+    if needs_class_approval(root_node_type, params):
+        return
     
     # Create the root node
     var scene_root = instantiate_class(root_node_type)
@@ -460,6 +475,17 @@ func create_scene(params):
 # Add a node to an existing scene
 func add_node(params):
     print("Adding node to scene: " + params.scene_path)
+    
+    if needs_class_approval(params.node_type, params):
+        return
+    
+    # The server checks this too. Loading a script is enough to run its static code.
+    var requested = params.get("properties", {})
+    for property in requested:
+        var value = requested[property]
+        if property == "script" or (typeof(value) == TYPE_STRING and value.begins_with("res://") and value.get_extension().to_lower() in ["gd", "gdc", "cs", "gdextension"]):
+            printerr("Failed to set property: scripts cannot be attached: " + property)
+            return
     
     var full_scene_path = params.scene_path
     if not full_scene_path.begins_with("res://"):
