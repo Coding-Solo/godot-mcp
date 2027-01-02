@@ -79,7 +79,12 @@ export const runGodot = (...args) => execFileAsync(GODOT, ['--headless', ...args
  * Call one tool on a fresh server.
  * answer: 'accept' | 'decline' | 'cancel', or null for a client that cannot show a prompt.
  */
-export async function callTool(name, args, { answer = null, env = {}, waitFor } = {}) {
+export async function callTool(name, args, options) {
+  return (await callTools([[name, args]], options))[0]
+}
+
+/** Call several tools in order on one fresh server. */
+export async function callTools(calls, { answer = null, env = {}, waitFor } = {}) {
   const prompts = []
   const client = new Client(
     { name: 'godot-mcp-test', version: '0' },
@@ -97,13 +102,17 @@ export async function callTool(name, args, { answer = null, env = {}, waitFor } 
     new StdioClientTransport({ command: process.execPath, args: [SERVER], env: serverEnv, stderr: 'ignore' })
   )
   try {
-    const result = await client.callTool({ name, arguments: args })
+    const results = []
+    for (const [name, args] of calls) {
+      const { isError, content } = await client.callTool({ name, arguments: args })
+      results.push({ isError: isError === true, text: content.map((c) => c.text).join('\n'), prompts })
+    }
     if (waitFor) {
       const end = Date.now() + 5000
       while (!waitFor() && Date.now() < end) await new Promise((r) => setTimeout(r, 100))
       await client.callTool({ name: 'stop_project', arguments: {} })
     }
-    return { isError: result.isError === true, text: result.content.map((c) => c.text).join('\n'), prompts }
+    return results
   } finally {
     await client.close()
   }

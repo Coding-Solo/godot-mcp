@@ -8,8 +8,8 @@
  */
 
 import { fileURLToPath } from 'url';
-import { join, dirname, basename, normalize } from 'path';
-import { existsSync, readdirSync, mkdirSync } from 'fs';
+import { join, dirname, basename, normalize, resolve, relative, isAbsolute, delimiter, sep } from 'path';
+import { existsSync, readdirSync, mkdirSync, lstatSync, realpathSync } from 'fs';
 import { spawn, execFile } from 'child_process';
 import { once } from 'events';
 import { promisify } from 'util';
@@ -207,12 +207,106 @@ class GodotServer {
    */
   private validatePath(path: string): boolean {
     // Basic validation to prevent path traversal
-    if (!path || path.includes('..')) {
+    if (typeof path !== 'string' || !path || path.includes('..')) {
       return false;
     }
 
     // Add more validation as needed
     return true;
+  }
+
+  /**
+   * Folders whose projects may be opened, from GODOT_MCP_ALLOWED_ROOTS.
+   * Opening a project runs its autoload scripts, so this is the trust boundary.
+   */
+  private getAllowedRoots(): string[] {
+    const roots: string[] = [];
+    for (const entry of (process.env.GODOT_MCP_ALLOWED_ROOTS ?? '').split(delimiter)) {
+      const root = entry.trim();
+      if (!root) continue;
+      try {
+        if (!isAbsolute(root)) throw new Error('not an absolute path');
+        roots.push(realpathSync.native(root));
+      } catch (error) {
+        console.error(`[SERVER] Ignoring GODOT_MCP_ALLOWED_ROOTS entry "${root}": ${error}`);
+      }
+    }
+    return roots;
+  }
+
+  /**
+   * Whether a path is a folder itself or something below it. Both must be real paths.
+   */
+  private isInside(folder: string, path: string): boolean {
+    const rel = relative(folder, path);
+    return rel !== '..' && !rel.startsWith(`..${sep}`) && !isAbsolute(rel);
+  }
+
+  /**
+   * Resolve links in a path whose last parts may not exist yet
+   * @throws If a part of the path is a broken link
+   */
+  private realPathOfNewFile(path: string): string {
+    try {
+      return realpathSync.native(path);
+    } catch (error) {
+      // A broken link is not a missing file: writing to it would create its target
+      if (lstatSync(path, { throwIfNoEntry: false }) || dirname(path) === path) throw error;
+      return join(this.realPathOfNewFile(dirname(path)), basename(path));
+    }
+  }
+
+  /**
+   * Restrict a tool call to an allowed project and to files inside that project.
+   * On success the paths in args are replaced by the checked ones: the real project
+   * path, and file paths relative to it.
+   * @param args Normalized tool arguments
+   * @param fileKeys Names of the arguments that are paths inside the project
+   * @returns An error response, or null if the call is allowed
+   */
+  private restrictToProject(args: any, fileKeys: string[] = []): any {
+    const roots = this.getAllowedRoots();
+    if (roots.length === 0) {
+      return this.createErrorResponse('No project folder is allowed yet', [
+        'Ask the user to set the GODOT_MCP_ALLOWED_ROOTS environment variable of this MCP server ' +
+          `to the folders that contain their trusted Godot projects (separated by "${delimiter}"), and to restart the server`,
+      ]);
+    }
+
+    let projectPath: string;
+    try {
+      projectPath = realpathSync.native(args.projectPath);
+    } catch {
+      return this.createErrorResponse(`Project directory does not exist: ${args.projectPath}`, [
+        'Use list_projects to find valid Godot projects',
+      ]);
+    }
+    if (!roots.some((root) => this.isInside(root, projectPath))) {
+      return this.createErrorResponse(`Project is outside the allowed folders: ${projectPath}`, [
+        `Use a project in one of the allowed folders: ${roots.join(', ')}`,
+        'If the user trusts this project, ask them to add its folder to GODOT_MCP_ALLOWED_ROOTS and restart the server',
+      ]);
+    }
+
+    for (const key of fileKeys) {
+      if (!args[key]) continue;
+      const file = resolve(projectPath, args[key].replace(/^res:\/\//, ''));
+      let inside = false;
+      try {
+        inside = this.isInside(projectPath, file) && this.isInside(projectPath, this.realPathOfNewFile(file));
+      } catch (error) {
+        this.logDebug(`Could not resolve ${file}: ${error}`);
+      }
+      if (!inside) {
+        return this.createErrorResponse(`Path is outside the project: ${args[key]}`, [
+          'Provide a path relative to the project directory',
+        ]);
+      }
+      args[key] = relative(projectPath, file).split(sep).join('/');
+    }
+
+    args.projectPath = projectPath;
+    return null;
   }
 
   /**
@@ -993,6 +1087,9 @@ class GodotServer {
       );
     }
 
+    const restriction = this.restrictToProject(args);
+    if (restriction) return restriction;
+
     try {
       // Ensure godotPath is set
       if (!this.godotPath) {
@@ -1075,6 +1172,16 @@ class GodotServer {
       );
     }
 
+    if (args.scene && !this.validatePath(args.scene)) {
+      return this.createErrorResponse(
+        'Invalid scene path',
+        ['Provide a path relative to the project directory, without ".."']
+      );
+    }
+
+    const restriction = this.restrictToProject(args, ['scene']);
+    if (restriction) return restriction;
+
     try {
       // Check if the project directory exists and contains a project.godot file
       const projectFile = join(args.projectPath, 'project.godot');
@@ -1095,9 +1202,9 @@ class GodotServer {
       }
 
       const cmdArgs = ['-d', '--path', args.projectPath];
-      if (args.scene && this.validatePath(args.scene)) {
+      if (args.scene) {
         this.logDebug(`Adding scene parameter: ${args.scene}`);
-        cmdArgs.push(args.scene);
+        cmdArgs.push(`res://${args.scene}`);
       }
 
       this.logDebug(`Running Godot project: ${args.projectPath}`);
@@ -1405,7 +1512,10 @@ class GodotServer {
         ['Provide a valid path without ".." or other potentially unsafe characters']
       );
     }
-  
+
+    const restriction = this.restrictToProject(args);
+    if (restriction) return restriction;
+
     try {
       // Ensure godotPath is set
       if (!this.godotPath) {
@@ -1515,6 +1625,9 @@ class GodotServer {
       );
     }
 
+    const restriction = this.restrictToProject(args, ['scenePath']);
+    if (restriction) return restriction;
+
     try {
       // Check if the project directory exists and contains a project.godot file
       const projectFile = join(args.projectPath, 'project.godot');
@@ -1595,6 +1708,9 @@ class GodotServer {
         ['nodeType must be a built-in Godot class name (no paths, no file extensions)']
       );
     }
+
+    const restriction = this.restrictToProject(args, ['scenePath']);
+    if (restriction) return restriction;
 
     try {
       // Check if the project directory exists and contains a project.godot file
@@ -1696,6 +1812,9 @@ class GodotServer {
         ['Provide valid paths without ".." or other potentially unsafe characters']
       );
     }
+
+    const restriction = this.restrictToProject(args, ['scenePath', 'texturePath']);
+    if (restriction) return restriction;
 
     try {
       // Check if the project directory exists and contains a project.godot file
@@ -1800,6 +1919,9 @@ class GodotServer {
       );
     }
 
+    const restriction = this.restrictToProject(args, ['scenePath', 'outputPath']);
+    if (restriction) return restriction;
+
     try {
       // Check if the project directory exists and contains a project.godot file
       const projectFile = join(args.projectPath, 'project.godot');
@@ -1899,6 +2021,9 @@ class GodotServer {
       );
     }
 
+    const restriction = this.restrictToProject(args, ['scenePath', 'newPath']);
+    if (restriction) return restriction;
+
     try {
       // Check if the project directory exists and contains a project.godot file
       const projectFile = join(args.projectPath, 'project.godot');
@@ -1989,6 +2114,9 @@ class GodotServer {
         ['Provide valid paths without ".." or other potentially unsafe characters']
       );
     }
+
+    const restriction = this.restrictToProject(args, ['filePath']);
+    if (restriction) return restriction;
 
     try {
       // Ensure godotPath is set
@@ -2098,6 +2226,9 @@ class GodotServer {
         ['Provide a valid path without ".." or other potentially unsafe characters']
       );
     }
+
+    const restriction = this.restrictToProject(args);
+    if (restriction) return restriction;
 
     try {
       // Ensure godotPath is set

@@ -164,6 +164,61 @@ describe('only allowed project folders are used', { concurrency: 4 }, () => {
     assert.match(r.text, /GODOT_MCP_ALLOWED_ROOTS/)
   })
 
+  it('refuses a folder whose name only starts like an allowed folder', async () => {
+    const p = h.makeProject(autoload[0], { ...autoload[1], parent: `${h.ALLOWED}-other` })
+    const r = await h.callTool(...create(p), { answer: 'accept' })
+    assert.equal(h.executed(p), false, 'script was executed')
+    assert.equal(r.isError, true, r.text)
+  })
+
+  it('accepts several allowed folders and projects in their subfolders', async () => {
+    const roots = [h.ALLOWED, h.OUTSIDE].join(path.delimiter)
+    for (const parent of [path.join(h.ALLOWED, 'sub'), h.OUTSIDE]) {
+      const p = h.makeProject({}, { parent })
+      const r = await h.callTool(...create(p), { env: { GODOT_MCP_ALLOWED_ROOTS: roots } })
+      assert.equal(r.isError, false, r.text)
+    }
+  })
+
+  it('accepts res:// paths inside the project', async () => {
+    const p = h.makeProject()
+    const r = await h.callTool('add_node', addNode(p, { scenePath: 'res://a.tscn' }))
+    assert.equal(r.isError, false, r.text)
+  })
+
+  it('refuses every tool for a project outside the allowed folders', async () => {
+    const p = h.makeProject(autoload[0], { ...autoload[1], parent: h.OUTSIDE })
+    const args = { projectPath: p, scenePath: 'a.tscn', nodeType: 'Node2D', nodeName: 'N', nodePath: 'root/S',
+      texturePath: 'a.tscn', outputPath: 'o.tres', filePath: 'a.tscn' }
+    const tools = ['launch_editor', 'run_project', 'get_project_info', 'create_scene', 'add_node', 'load_sprite',
+      'export_mesh_library', 'save_scene', 'get_uid', 'update_project_uids']
+    for (const r of await h.callTools(tools.map((tool) => [tool, args]))) {
+      assert.equal(r.isError, true, r.text)
+      assert.match(r.text, /outside the allowed folders/)
+    }
+    assert.equal(h.executed(p), false, 'script was executed')
+  })
+
+  it('refuses file paths that leave the project', async () => {
+    const p = h.makeProject()
+    fs.symlinkSync(path.join(h.OUTSIDE, 'missing'), path.join(p, 'broken'), 'junction')
+    const outside = path.join(h.OUTSIDE, 'w.tscn')
+    const scene = { projectPath: p, scenePath: 'a.tscn' }
+    const results = await h.callTools([
+      ['create_scene', { ...scene, scenePath: outside }],
+      ['create_scene', { ...scene, scenePath: 'broken/b.tscn' }],
+      ['create_scene', { ...scene, scenePath: ['../b.tscn'] }],
+      ['save_scene', { ...scene, newPath: outside }],
+      ['export_mesh_library', { ...scene, outputPath: outside }],
+      ['load_sprite', { ...scene, nodePath: 'root/S', texturePath: outside }],
+      ['get_uid', { projectPath: p, filePath: outside }],
+      ['run_project', { projectPath: p, scene: '../x.tscn' }],
+    ])
+    for (const r of results) assert.equal(r.isError, true, r.text)
+    assert.equal(fs.existsSync(outside), false)
+    assert.equal(fs.existsSync(path.join(h.OUTSIDE, 'missing')), false)
+  })
+
   it('refuses to run a scene outside the project', async () => {
     const p = h.makeProject()
     const scene = path.join(h.OUTSIDE, 'x.tscn')
